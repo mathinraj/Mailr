@@ -3,75 +3,196 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mailr admin</title>
+  <title>Mailr · Feedback inbox</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #222; }
-    input, button { font: inherit; padding: .5rem .7rem; }
-    .item { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 10px 0; }
-    .meta { color: #666; font-size: .9rem; }
-    pre { white-space: pre-wrap; word-break: break-word; margin: .5rem 0 0; }
-    .hidden { display: none; }
+    :root {
+      --bg: #f5f6fa; --card: #ffffff; --text: #1b1d29; --muted: #6b7086;
+      --border: #e4e6ef; --accent: #6366f1; --danger: #ef4444;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f1117; --card: #181b25; --text: #e8eaf2; --muted: #9096ab; --border: #262a38; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+      padding: 1rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--border); background: var(--card);
+      position: sticky; top: 0; z-index: 1; }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    header h1 span { color: var(--accent); }
+    main { max-width: 960px; margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem; }
+    button, input, select { font: inherit; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); padding: .5rem .75rem; }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:hover { filter: brightness(1.05); }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin-bottom: 1.25rem; }
+    .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: .9rem 1rem; }
+    .stat .n { font-size: 1.6rem; font-weight: 700; }
+    .stat .l { color: var(--muted); font-size: .85rem; }
+    .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .toolbar input[type=search] { flex: 1 1 220px; }
+    .chips { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .chip { border-radius: 999px; padding: .3rem .8rem; font-size: .85rem; }
+    .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .item { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--c, var(--accent));
+      border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: .75rem; }
+    .row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
+    .pill { background: var(--c); color: #fff; border-radius: 999px; padding: .1rem .6rem; font-weight: 600; text-transform: capitalize; font-size: .78rem; }
+    .app { background: var(--border); border-radius: 6px; padding: .05rem .45rem; font-family: ui-monospace, monospace; font-size: .8rem; }
+    .msg { white-space: pre-wrap; word-break: break-word; margin: .6rem 0; max-height: 6.2em; overflow: hidden; cursor: pointer; }
+    .msg.open { max-height: none; }
+    .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+    .actions button, .actions a { font-size: .85rem; padding: .3rem .7rem; text-decoration: none; color: var(--text); }
+    .actions a { border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+    .muted { color: var(--muted); }
+    .error { color: var(--danger); margin: .5rem 0; }
+    .hidden { display: none !important; }
+    .login { max-width: 360px; margin: 12vh auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 2rem; }
+    .login h2 { margin-top: 0; }
+    .login form { display: flex; flex-direction: column; gap: .6rem; }
   </style>
 </head>
 <body>
-  <h1>Mailr</h1>
-  <form id="login" class="hidden">
-    <input type="password" id="pw" placeholder="Admin password" required>
-    <button>Log in</button>
-    <span id="err"></span>
-  </form>
-  <section id="list" class="hidden">
-    <button id="refresh">Refresh</button>
-    <div id="items"></div>
+  <header class="hidden" id="topbar">
+    <h1>Mailr <span>feedback</span></h1>
+    <div class="row"><span id="count" class="muted"></span><button id="refresh">Refresh</button></div>
+  </header>
+
+  <section class="login" id="login">
+    <h2>Admin login</h2>
+    <form id="loginForm">
+      <input type="password" id="pw" placeholder="Admin password" required autocomplete="current-password">
+      <button class="primary" type="submit">Log in</button>
+      <div class="error" id="loginErr"></div>
+    </form>
   </section>
 
-  <script>
-    const $ = (id) => document.getElementById(id);
+  <main class="hidden" id="app">
+    <div class="error" id="loadErr"></div>
+    <div class="stats" id="stats"></div>
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Search message, email or app">
+      <select id="type">
+        <option value="all">All types</option>
+        <option value="bug">Bug</option>
+        <option value="feature">Feature</option>
+        <option value="feedback">Feedback</option>
+        <option value="report">Report</option>
+      </select>
+    </div>
+    <div class="chips" id="apps"></div>
+    <div id="list"></div>
+    <p class="muted hidden" id="empty">Nothing matches these filters.</p>
+  </main>
 
-    function show(loggedIn) {
-      $('login').classList.toggle('hidden', loggedIn);
-      $('list').classList.toggle('hidden', !loggedIn);
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const TYPE_COLOR = { bug: '#ef4444', feature: '#f59e0b', feedback: '#6366f1', report: '#10b981' };
+    const state = { items: [], type: 'all', app: 'all', q: '' };
+
+    function el(tag, props = {}, ...kids) {
+      const n = Object.assign(document.createElement(tag), props);
+      n.append(...kids);
+      return n;
+    }
+
+    function show(view) {
+      $('#login').classList.toggle('hidden', view !== 'login');
+      $('#topbar').classList.toggle('hidden', view !== 'app');
+      $('#app').classList.toggle('hidden', view !== 'app');
     }
 
     async function load() {
-      const r = await fetch('/api/admin/messages');
-      if (r.status === 401) return show(false);
-      show(true);
-      const { items = [] } = await r.json();
-      const box = $('items');
-      box.replaceChildren();
-      if (!items.length) box.textContent = 'No feedback in the last 30 days.';
-      for (const it of items) {
-        const div = document.createElement('div');
-        div.className = 'item';
-        const meta = document.createElement('div');
-        meta.className = 'meta';
-        meta.textContent = `${new Date(it.created_at).toLocaleString()} · ${it.subject}`;
-        const pre = document.createElement('pre');
-        pre.textContent = it.text; // textContent, not innerHTML: feedback is untrusted
-        div.append(meta, pre);
-        box.append(div);
+      $('#loadErr').textContent = '';
+      let r;
+      try {
+        r = await fetch('/api/admin/messages');
+      } catch {
+        return show('app') || ($('#loadErr').textContent = 'Network error. Try again.');
       }
+      if (r.status === 401) return show('login');
+      const data = await r.json().catch(() => ({}));
+      show('app');
+      if (!r.ok) {
+        $('#loadErr').textContent = data.error || `Could not load feedback (${r.status}).`;
+        return;
+      }
+      state.items = data.items ?? [];
+      renderApps();
+      render();
     }
 
-    $('login').addEventListener('submit', async (e) => {
+    function renderApps() {
+      const apps = [...new Set(state.items.map((i) => i.app).filter(Boolean))].sort();
+      const chip = (value, label) => el('button', {
+        className: `chip ${state.app === value ? 'on' : ''}`,
+        textContent: label,
+        onclick: () => { state.app = value; renderApps(); render(); },
+      });
+      $('#apps').replaceChildren(chip('all', 'All apps'), ...apps.map((a) => chip(a, a)));
+    }
+
+    function stat(label, value) {
+      return el('div', { className: 'stat' },
+        el('div', { className: 'n', textContent: value }),
+        el('div', { className: 'l', textContent: label }));
+    }
+
+    function card(i) {
+      const msg = el('div', { className: 'msg', textContent: i.message });
+      msg.onclick = () => msg.classList.toggle('open');
+      const row = el('div', { className: 'row' },
+        el('span', { className: 'pill', textContent: i.type }),
+        el('span', { className: 'app', textContent: i.app || 'unknown' }),
+        el('span', { textContent: new Date(i.at).toLocaleString() }),
+        i.from ? el('span', { textContent: `· ${i.from}` }) : null);
+      row.firstChild.style.setProperty('--c', TYPE_COLOR[i.type] ?? '#6b7086');
+      const actions = el('div', { className: 'actions' },
+        el('button', { textContent: 'Copy', onclick: () => navigator.clipboard.writeText(i.message) }));
+      if (i.from) {
+        const subject = encodeURIComponent(`Re: your ${i.type} for ${i.app || 'app'}`);
+        actions.append(el('a', { href: `mailto:${i.from}?subject=${subject}`, textContent: 'Reply' }));
+      }
+      const box = el('article', { className: 'item' }, row, msg, actions);
+      box.style.setProperty('--c', TYPE_COLOR[i.type] ?? '#6b7086');
+      return box;
+    }
+
+    function render() {
+      const { items, type, app, q } = state;
+      const term = q.trim().toLowerCase();
+      const filtered = items.filter((i) =>
+        (type === 'all' || i.type === type) &&
+        (app === 'all' || i.app === app) &&
+        (!term || `${i.message} ${i.from} ${i.app}`.toLowerCase().includes(term)));
+
+      const count = (t) => items.filter((i) => i.type === t).length;
+      $('#stats').replaceChildren(
+        stat('Last 30 days', items.length),
+        stat('Bugs', count('bug')),
+        stat('Feature requests', count('feature')),
+        stat('General feedback', count('feedback')),
+        stat('Reports', count('report')));
+      $('#count').textContent = `${filtered.length} of ${items.length} shown`;
+      $('#list').replaceChildren(...filtered.map(card));
+      $('#empty').classList.toggle('hidden', filtered.length > 0);
+    }
+
+    $('#loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      $('#loginErr').textContent = '';
       const r = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: $('pw').value }),
+        body: JSON.stringify({ password: $('#pw').value }),
       });
-      if (r.ok) {
-        $('pw').value = '';
-        $('err').textContent = '';
-        load();
-      } else {
-        $('err').textContent = 'Wrong password';
-      }
+      if (!r.ok) return ($('#loginErr').textContent = 'Wrong password.');
+      $('#pw').value = '';
+      load();
     });
-    $('refresh').addEventListener('click', load);
+    $('#refresh').addEventListener('click', load);
+    $('#q').addEventListener('input', (e) => { state.q = e.target.value; render(); });
+    $('#type').addEventListener('change', (e) => { state.type = e.target.value; render(); });
 
-    show(false);
     load();
   </script>
 </body>

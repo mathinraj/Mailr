@@ -12,7 +12,9 @@ export default async function handler(req, res) {
 
   const type = TYPES.includes(body.type) ? body.type : 'feedback';
   const message = String(body.message ?? '').trim();
-  const email = String(body.email ?? '').trim().slice(0, 200);
+  // Drop malformed addresses instead of failing the send; Resend rejects bad reply_to values.
+  const rawEmail = String(body.email ?? '').trim().slice(0, 200);
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : '';
   // Strip newlines so the value can't inject extra headers into the subject.
   const app = String(body.app ?? 'unknown').replace(/[\r\n]/g, '').slice(0, 50);
 
@@ -39,5 +41,6 @@ export default async function handler(req, res) {
     console.error('resend send failed', r.status, await r.text());
     return res.status(502).json({ error: 'send failed' });
   }
+  console.log('feedback sent', type, app); // no message text in logs
   return res.status(200).json({ ok: true });
 }
