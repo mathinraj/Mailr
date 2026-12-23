@@ -28,16 +28,21 @@
     .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: .9rem 1rem; }
     .stat .n { font-size: 1.6rem; font-weight: 700; }
     .stat .l { color: var(--muted); font-size: .85rem; }
-    .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
     .toolbar input[type=search] { flex: 1 1 220px; }
+    .toggle { display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .9rem; }
+    .toggle input { padding: 0; width: auto; }
     .chips { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: 1rem; }
     .chip { border-radius: 999px; padding: .3rem .8rem; font-size: .85rem; }
     .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
     .item { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--c, var(--accent));
-      border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: .75rem; }
+      border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: .75rem; transition: opacity .15s; }
+    .item.resolved { opacity: .45; }
+    .item.resolved:hover { opacity: .8; }
     .row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
     .pill { background: var(--c); color: #fff; border-radius: 999px; padding: .1rem .6rem; font-weight: 600; text-transform: capitalize; font-size: .78rem; }
     .app { background: var(--border); border-radius: 6px; padding: .05rem .45rem; font-family: ui-monospace, monospace; font-size: .8rem; }
+    .done { color: #10b981; font-weight: 600; }
     .msg { white-space: pre-wrap; word-break: break-word; margin: .6rem 0; max-height: 6.2em; overflow: hidden; cursor: pointer; }
     .msg.open { max-height: none; }
     .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
@@ -78,6 +83,7 @@
         <option value="feedback">Feedback</option>
         <option value="report">Report</option>
       </select>
+      <label class="toggle"><input type="checkbox" id="showResolved" checked> Show resolved</label>
     </div>
     <div class="chips" id="apps"></div>
     <div id="list"></div>
@@ -87,7 +93,12 @@
   <script>
     const $ = (s) => document.querySelector(s);
     const TYPE_COLOR = { bug: '#ef4444', feature: '#f59e0b', feedback: '#6366f1', report: '#10b981' };
-    const state = { items: [], type: 'all', app: 'all', q: '' };
+    // Resolved state lives in this browser's localStorage (one admin, one device).
+    const RESOLVED_KEY = 'mailr.resolved';
+    const state = {
+      items: [], type: 'all', app: 'all', q: '', showResolved: true,
+      resolved: new Set(JSON.parse(localStorage.getItem(RESOLVED_KEY) || '[]')),
+    };
 
     function el(tag, props = {}, ...kids) {
       const n = Object.assign(document.createElement(tag), props);
@@ -107,7 +118,9 @@
       try {
         r = await fetch('/api/admin/messages');
       } catch {
-        return show('app') || ($('#loadErr').textContent = 'Network error. Try again.');
+        show('app');
+        $('#loadErr').textContent = 'Network error. Try again.';
+        return;
       }
       if (r.status === 401) return show('login');
       const data = await r.json().catch(() => ({}));
@@ -131,6 +144,12 @@
       $('#apps').replaceChildren(chip('all', 'All apps'), ...apps.map((a) => chip(a, a)));
     }
 
+    function setResolved(id, on) {
+      if (on) state.resolved.add(id); else state.resolved.delete(id);
+      localStorage.setItem(RESOLVED_KEY, JSON.stringify([...state.resolved]));
+      render();
+    }
+
     function stat(label, value) {
       return el('div', { className: 'stat' },
         el('div', { className: 'n', textContent: value }),
@@ -138,40 +157,50 @@
     }
 
     function card(i) {
+      const isResolved = state.resolved.has(i.id);
       const msg = el('div', { className: 'msg', textContent: i.message });
       msg.onclick = () => msg.classList.toggle('open');
+
       const row = el('div', { className: 'row' },
         el('span', { className: 'pill', textContent: i.type }),
         el('span', { className: 'app', textContent: i.app || 'unknown' }),
         el('span', { textContent: new Date(i.at).toLocaleString() }),
-        i.from ? el('span', { textContent: `· ${i.from}` }) : null);
-      row.firstChild.style.setProperty('--c', TYPE_COLOR[i.type] ?? '#6b7086');
+        i.from ? el('span', { textContent: `· ${i.from}` }) : null,
+        isResolved ? el('span', { className: 'done', textContent: '✓ Resolved' }) : null);
+
       const actions = el('div', { className: 'actions' },
-        el('button', { textContent: 'Copy', onclick: () => navigator.clipboard.writeText(i.message) }));
+        el('button', { textContent: 'Copy', onclick: () => navigator.clipboard.writeText(i.message) }),
+        el('button', {
+          textContent: isResolved ? 'Reopen' : 'Mark resolved',
+          onclick: () => setResolved(i.id, !isResolved),
+        }));
       if (i.from) {
         const subject = encodeURIComponent(`Re: your ${i.type} for ${i.app || 'app'}`);
         actions.append(el('a', { href: `mailto:${i.from}?subject=${subject}`, textContent: 'Reply' }));
       }
-      const box = el('article', { className: 'item' }, row, msg, actions);
+
+      const box = el('article', { className: `item ${isResolved ? 'resolved' : ''}` }, row, msg, actions);
       box.style.setProperty('--c', TYPE_COLOR[i.type] ?? '#6b7086');
       return box;
     }
 
     function render() {
-      const { items, type, app, q } = state;
+      const { items, type, app, q, showResolved } = state;
       const term = q.trim().toLowerCase();
       const filtered = items.filter((i) =>
         (type === 'all' || i.type === type) &&
         (app === 'all' || i.app === app) &&
+        (showResolved || !state.resolved.has(i.id)) &&
         (!term || `${i.message} ${i.from} ${i.app}`.toLowerCase().includes(term)));
 
       const count = (t) => items.filter((i) => i.type === t).length;
+      const open = items.filter((i) => !state.resolved.has(i.id)).length;
       $('#stats').replaceChildren(
-        stat('Last 30 days', items.length),
+        stat('Open', open),
+        stat('Resolved', items.length - open),
         stat('Bugs', count('bug')),
         stat('Feature requests', count('feature')),
-        stat('General feedback', count('feedback')),
-        stat('Reports', count('report')));
+        stat('General feedback', count('feedback')));
       $('#count').textContent = `${filtered.length} of ${items.length} shown`;
       $('#list').replaceChildren(...filtered.map(card));
       $('#empty').classList.toggle('hidden', filtered.length > 0);
@@ -192,6 +221,7 @@
     $('#refresh').addEventListener('click', load);
     $('#q').addEventListener('input', (e) => { state.q = e.target.value; render(); });
     $('#type').addEventListener('change', (e) => { state.type = e.target.value; render(); });
+    $('#showResolved').addEventListener('change', (e) => { state.showResolved = e.target.checked; render(); });
 
     load();
   </script>
