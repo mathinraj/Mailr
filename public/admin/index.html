@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mailr admin</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    input, button { font: inherit; padding: .5rem .7rem; }
+    .item { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 10px 0; }
+    .meta { color: #666; font-size: .9rem; }
+    pre { white-space: pre-wrap; word-break: break-word; margin: .5rem 0 0; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>Mailr</h1>
+  <form id="login" class="hidden">
+    <input type="password" id="pw" placeholder="Admin password" required>
+    <button>Log in</button>
+    <span id="err"></span>
+  </form>
+  <section id="list" class="hidden">
+    <button id="refresh">Refresh</button>
+    <div id="items"></div>
+  </section>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function show(loggedIn) {
+      $('login').classList.toggle('hidden', loggedIn);
+      $('list').classList.toggle('hidden', !loggedIn);
+    }
+
+    async function load() {
+      const r = await fetch('/api/admin/messages');
+      if (r.status === 401) return show(false);
+      show(true);
+      const { items = [] } = await r.json();
+      const box = $('items');
+      box.replaceChildren();
+      if (!items.length) box.textContent = 'No feedback in the last 30 days.';
+      for (const it of items) {
+        const div = document.createElement('div');
+        div.className = 'item';
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.textContent = `${new Date(it.created_at).toLocaleString()} · ${it.subject}`;
+        const pre = document.createElement('pre');
+        pre.textContent = it.text; // textContent, not innerHTML: feedback is untrusted
+        div.append(meta, pre);
+        box.append(div);
+      }
+    }
+
+    $('login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: $('pw').value }),
+      });
+      if (r.ok) {
+        $('pw').value = '';
+        $('err').textContent = '';
+        load();
+      } else {
+        $('err').textContent = 'Wrong password';
+      }
+    });
+    $('refresh').addEventListener('click', load);
+
+    show(false);
+    load();
+  </script>
+</body>
+</html>
